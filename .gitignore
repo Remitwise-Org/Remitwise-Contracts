@@ -35,3 +35,9 @@ BM/
 
 # Python cache
 __pycache__/
+
+# Scratch artefacts and binaries
+*.pdb
+.DS_Store
+*_output.txt
+logs*.html
