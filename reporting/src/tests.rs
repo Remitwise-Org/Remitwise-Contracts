@@ -4137,8 +4137,10 @@ fn test_migration_moves_legacy_data() {
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items.get(0).unwrap().period_key, 100u64);
 
-    let grant_expiry = client.viewer_grant_expiry(&user_a, &viewer, &crate::ReportScope::All);
-    assert_eq!(grant_expiry, 1_800_000_000u64);
+    let grant = client
+        .get_viewer_grant(&user_a, &user_a, &viewer, &crate::ReportScope::All)
+        .expect("viewer grant must be readable after migration");
+    assert_eq!(grant.expires_at, 1_800_000_000u64);
 }
 
 /// Acceptance Criterion 5:

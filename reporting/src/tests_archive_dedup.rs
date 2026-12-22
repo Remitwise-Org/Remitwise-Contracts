@@ -1,12 +1,12 @@
 #![cfg(test)]
 
 use soroban_sdk::testutils::{Address as _, Ledger, LedgerInfo};
-use soroban_sdk::{symbol_short, Address, Env, Map, Vec};
+use soroban_sdk::{Address, Env, Vec};
 
 use crate::{
-    BillComplianceReport, DataAvailability, FinancialHealthReport, HealthScore, InsuranceReport,
-    RemittanceSummary, ReportScope, ReportingContract, ReportingContractClient, ReportingError,
-    SavingsReport,
+    BillComplianceReport, DataAvailability, DataKey, FinancialHealthReport, HealthScore,
+    InsuranceReport, RemittanceSummary, ReportScope, ReportingContract, ReportingContractClient,
+    ReportingError, SavingsReport,
 };
 
 fn enable_high_ttl(env: &Env) {
@@ -95,13 +95,13 @@ fn test_rearchive_same_period_keeps_single_index_entry() {
     assert!(client.store_report(&user, &report1, &202401));
 
     // Step 2: Admin archive_old_reports(before = 200) -> 1 archived.
-    let n1 = client.archive_old_reports(&admin, &200);
+    let n1 = client.archive_old_reports(&admin, &user, &200, &10);
     assert_eq!(n1, 1);
 
     // Step 3: Store a report for (user, 202401) again with generated_at = 150. Admin archives again -> 1 archived.
     let report2 = make_test_report(&env, 150);
     assert!(client.store_report(&user, &report2, &202401));
-    let n2 = client.archive_old_reports(&admin, &200);
+    let n2 = client.archive_old_reports(&admin, &user, &200, &10);
     assert_eq!(n2, 1);
 
     // Step 4: get_archived_reports_page(user, 0, 10).
@@ -134,26 +134,20 @@ fn test_cleanup_removes_all_occurrences() {
     let period_key = 202401u64;
     let report = make_test_report(&env, 100);
     client.store_report(&user, &report, &period_key);
-    client.archive_old_reports(&admin, &200);
+    client.archive_old_reports(&admin, &user, &200, &10);
 
     // Inject a duplicated index via env.as_contract
     env.as_contract(&contract_id, || {
-        let mut arch_idx: Map<Address, Vec<u64>> = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("ARCH_IDX"))
-            .unwrap_or_else(|| Map::new(&env));
         let mut user_idx = Vec::new(&env);
         user_idx.push_back(period_key);
         user_idx.push_back(period_key);
-        arch_idx.set(user.clone(), user_idx);
         env.storage()
-            .instance()
-            .set(&symbol_short!("ARCH_IDX"), &arch_idx);
+            .persistent()
+            .set(&DataKey::ArchiveIndex(user.clone()), &user_idx);
     });
 
     // Run cleanup
-    let deleted = client.cleanup_old_reports(&admin, &u64::MAX);
+    let deleted = client.cleanup_old_reports(&admin, &user, &u64::MAX, &10);
     assert_eq!(deleted, 1);
 
     // Count == 0 and page items empty
@@ -161,16 +155,15 @@ fn test_cleanup_removes_all_occurrences() {
     assert_eq!(page.count, 0);
     assert_eq!(page.items.len(), 0);
 
-    // User key is absent from ARCH_IDX
+    // User key is absent from the persistent archive index
     env.as_contract(&contract_id, || {
-        let arch_idx: Map<Address, Vec<u64>> = env
+        let stored: Option<Vec<u64>> = env
             .storage()
-            .instance()
-            .get(&symbol_short!("ARCH_IDX"))
-            .unwrap_or_else(|| Map::new(&env));
+            .persistent()
+            .get(&DataKey::ArchiveIndex(user.clone()));
         assert!(
-            arch_idx.get(user.clone()).is_none(),
-            "user key must be absent from ARCH_IDX"
+            stored.map_or(true, |idx| idx.is_empty()),
+            "user key must be absent from the archive index"
         );
     });
 }
@@ -198,7 +191,7 @@ fn test_page_count_matches_items_across_pages() {
         client.store_report(&user, &report, &period_key);
     }
 
-    let archived = client.archive_old_reports(&admin, &u64::MAX);
+    let archived = client.archive_old_reports(&admin, &user, &u64::MAX, &100);
     assert_eq!(archived, total_periods);
 
     let limit = 20u32;
@@ -260,25 +253,19 @@ fn test_repair_archive_index_rebuilds_from_records() {
     let r2 = make_test_report(&env, 110);
     client.store_report(&user, &r1, &k1);
     client.store_report(&user, &r2, &k2);
-    let archived = client.archive_old_reports(&admin, &u64::MAX);
+    let archived = client.archive_old_reports(&admin, &user, &u64::MAX, &10);
     assert_eq!(archived, 2);
 
     // Inject corrupted index: [k1, k1, k2, k_missing]
     env.as_contract(&contract_id, || {
-        let mut arch_idx: Map<Address, Vec<u64>> = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("ARCH_IDX"))
-            .unwrap_or_else(|| Map::new(&env));
         let mut corrupted = Vec::new(&env);
         corrupted.push_back(k1);
         corrupted.push_back(k1);
         corrupted.push_back(k2);
         corrupted.push_back(k_missing);
-        arch_idx.set(user.clone(), corrupted);
         env.storage()
-            .instance()
-            .set(&symbol_short!("ARCH_IDX"), &arch_idx);
+            .persistent()
+            .set(&DataKey::ArchiveIndex(user.clone()), &corrupted);
     });
 
     // A non-admin call -> Unauthorized
@@ -319,7 +306,7 @@ fn test_delegated_page_matches_owner_page() {
     let r2 = make_test_report(&env, 110);
     client.store_report(&owner, &r1, &k1);
     client.store_report(&owner, &r2, &k2);
-    client.archive_old_reports(&admin, &u64::MAX);
+    client.archive_old_reports(&admin, &owner, &u64::MAX, &10);
 
     // Grant viewer Archived scope
     client.grant_viewer(&owner, &viewer, &ReportScope::Archived, &0);
