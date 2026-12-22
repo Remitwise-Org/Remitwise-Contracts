@@ -12,7 +12,7 @@ fn test_addresses_not_configured_error() {
 
     // Don't configure addresses
     let user = Address::generate(&env);
-    let result = client.try_get_savings_report(&user, &0, &100);
+    let result = client.try_get_savings_report(&user, &user, &0, &100);
     assert_eq!(result, Err(Ok(ReportingError::AddressesNotConfigured)));
 }
 
@@ -62,23 +62,19 @@ fn test_all_endpoints_fail_closed() {
         Err(Ok(ReportingError::AddressesNotConfigured))
     );
     assert_eq!(
-        client.try_get_savings_report(&user, &0, &100),
+        client.try_get_savings_report(&user, &user, &0, &100),
         Err(Ok(ReportingError::AddressesNotConfigured))
     );
     assert_eq!(
-        client.try_get_bill_compliance_report(&user, &0, &100),
+        client.try_get_bill_compliance_report(&user, &user, &0, &100),
         Err(Ok(ReportingError::AddressesNotConfigured))
     );
     assert_eq!(
-        client.try_get_insurance_report(&user, &0, &100),
+        client.try_get_insurance_report(&user, &user, &0, &100),
         Err(Ok(ReportingError::AddressesNotConfigured))
     );
     assert_eq!(
-        client.try_get_financial_health_report(&user, &0, &100),
-        Err(Ok(ReportingError::AddressesNotConfigured))
-    );
-    assert_eq!(
-        client.try_generate_financial_health_report(&user, &0, &100),
+        client.try_get_financial_health_report(&user, &user, &0, &0, &100),
         Err(Ok(ReportingError::AddressesNotConfigured))
     );
 }

@@ -2590,6 +2590,97 @@ impl ReportingContract {
         Ok(deleted_count)
     }
 
+    /// Repair a user's archive index (admin only).
+    ///
+    /// Rebuilds `DataKey::ArchiveIndex(user)` into a canonical form: duplicate
+    /// period keys are removed, the surviving keys are sorted ascending, and
+    /// any key that has no `DataKey::Archived(user, key)` record is dropped.
+    /// The cleaned index is written back to persistent storage (or removed
+    /// entirely when no entries survive).
+    ///
+    /// The index is loaded through [`Self::load_archive_index`], so a user
+    /// whose index still lives in the legacy `ARCH_IDX` instance map is
+    /// repaired as well: the cleaned result is persisted under
+    /// `DataKey::ArchiveIndex(user)`.
+    ///
+    /// # Arguments
+    /// * `caller` - Address of the administrator (must authorize)
+    /// * `user` - Target user whose archive index is being repaired
+    ///
+    /// # Returns
+    /// `Ok(u32)` containing the number of surviving entries in the repaired index
+    ///
+    /// # Errors
+    /// * `NotInitialized` - If contract has not been initialized
+    /// * `Unauthorized` - If caller is not the admin
+    pub fn repair_archive_index(
+        env: Env,
+        caller: Address,
+        user: Address,
+    ) -> Result<u32, ReportingError> {
+        caller.require_auth();
+
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("ADMIN"))
+            .ok_or(ReportingError::NotInitialized)?;
+
+        if caller != admin {
+            return Err(ReportingError::Unauthorized);
+        }
+
+        Self::extend_instance_ttl(&env);
+
+        let raw_idx = Self::load_archive_index(&env, &user);
+        let mut repaired: Vec<u64> = Vec::new(&env);
+
+        for period_key in raw_idx.iter() {
+            // Drop keys with no archived record.
+            if Self::load_archived_report(&env, &user, period_key).is_none() {
+                continue;
+            }
+            // Dedupe.
+            let mut already_present = false;
+            for existing in repaired.iter() {
+                if existing == period_key {
+                    already_present = true;
+                    break;
+                }
+            }
+            if already_present {
+                continue;
+            }
+            // Sorted insertion (ascending).
+            let mut insert_at = repaired.len();
+            for i in 0..repaired.len() {
+                if let Some(existing) = repaired.get(i) {
+                    if period_key < existing {
+                        insert_at = i;
+                        break;
+                    }
+                }
+            }
+            repaired.insert(insert_at, period_key);
+        }
+
+        let repaired_count = repaired.len();
+        if repaired_count == 0 {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::ArchiveIndex(user.clone()));
+        } else {
+            Self::save_archive_index(&env, &user, &repaired);
+        }
+
+        env.events().publish(
+            (symbol_short!("report"), ReportEvent::ArchiveIndexRepaired),
+            (repaired_count, caller),
+        );
+
+        Ok(repaired_count)
+    }
+
     /// One-shot, admin-only, paginated migration entrypoint.
     /// Moves existing instance data (REPORTS, ARCH_RPT, ARCH_IDX, VIEW_ACL) to persistent storage
     /// and deletes the instance keys when done.
