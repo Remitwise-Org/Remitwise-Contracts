@@ -9,8 +9,8 @@ use remitwise_common::{
     bump_cross_contract_epoch, get_cross_contract_epoch, get_trusted_orchestrator,
     guard_cross_contract_read, require_matching_cross_contract_epoch, set_trusted_orchestrator,
     CrossContractEpochError, EventCategory, EventPriority, FamilyRole, RemitwiseEvents,
-    RoleGrantedEvent, RoleRevokedEvent, TrustedOrchestratorError, CONTRACT_VERSION,
-    SNAPSHOT_KEY, SNAPSHOT_VERSION, STROOPS_PER_XLM,
+    RoleGrantedEvent, RoleRevokedEvent, TrustedOrchestratorError, CONTRACT_VERSION, SNAPSHOT_KEY,
+    SNAPSHOT_VERSION, STROOPS_PER_XLM,
 };
 
 // Storage TTL constants for active data
@@ -382,28 +382,68 @@ pub struct FamilyWallet;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
+    /// The caller is not permitted to perform the requested operation because
+    /// they lack the required role, are not the configured admin, or the
+    /// spending check rejected the request.
     Unauthorized = 1,
+    /// The multisig threshold is invalid because it exceeds the number of
+    /// configured signers.
     InvalidThreshold = 2,
+    /// A supplied signer address is not eligible to sign for the requested
+    /// transaction type.
     InvalidSigner = 3,
+    /// No pending multisig transaction exists for the given transaction id.
     TransactionNotFound = 4,
+    /// The pending transaction has passed its expiry timestamp and can no
+    /// longer be signed or executed.
     TransactionExpired = 5,
+    /// The transaction cannot execute because the collected signatures are
+    /// fewer than the required threshold.
     InsufficientSignatures = 6,
+    /// The signer has already signed this pending transaction.
     DuplicateSignature = 7,
+    /// The requested transaction type is not supported for the operation, or
+    /// the transaction data does not match the transaction type.
     InvalidTransactionType = 8,
+    /// The supplied amount is zero, negative, or otherwise outside the allowed
+    /// range.
     InvalidAmount = 9,
+    /// The supplied role cannot be assigned by this operation, for example
+    /// `FamilyRole::Owner`.
     InvalidRole = 10,
+    /// The referenced address is not a family member of the wallet.
     MemberNotFound = 11,
+    /// The transaction has already reached quorum and been executed.
     TransactionAlreadyExecuted = 12,
+    /// The supplied spending limit is negative, or the spend violates the
+    /// member's configured limit.
     InvalidSpendingLimit = 13,
+    /// The requested multisig threshold is below `MIN_THRESHOLD` (1).
     ThresholdBelowMinimum = 14,
+    /// The requested multisig threshold is above `MAX_THRESHOLD` (100).
     ThresholdAboveMaximum = 15,
+    /// `configure_multisig` received an empty signer list.
     SignersListEmpty = 16,
+    /// A signer is not a member of the family wallet, or is not in the
+    /// configured signer set for the transaction type.
     SignerNotMember = 17,
+    /// The signer list passed to `configure_multisig` contains the same
+    /// address more than once.
     DuplicateSigner = 18,
+    /// The signer list exceeds `MAX_SIGNERS` (20).
     TooManySigners = 19,
+    /// A precision spending limit is invalid. This covers a negative overall
+    /// limit, a non-positive minimum precision or maximum single transaction,
+    /// a single-transaction cap above the overall limit, and a spend that
+    /// falls outside the configured precision bounds.
     InvalidPrecisionConfig = 20,
+    /// The proposal expiry duration is greater than `MAX_PROPOSAL_EXPIRY`
+    /// (7 days).
     InvalidProposalExpiry = 21,
+    /// `add_member` was called for an address that is already a family member.
     MemberAlreadyExists = 22,
+    /// A pending proposal can no longer reach its required signature threshold
+    /// with the current signer configuration.
     QuorumUnachievable = 23,
     /// An emergency transfer was rejected because the resulting balance would
     /// fall below `EmergencyConfig.min_balance`.
@@ -412,6 +452,8 @@ pub enum Error {
     /// (defence-in-depth; u32 makes this impossible) or the four split
     /// percentages do not sum to exactly 100.
     InvalidSplitConfig = 25,
+    /// The upgrade snapshot is older than the allowed window and cannot be
+    /// restored.
     SnapshotTooOld = 26,
     /// The requested destructive state change (member removal, multisig
     /// reconfiguration) was rejected because the wallet has pending
@@ -425,6 +467,23 @@ pub enum Error {
 
 #[contractimpl]
 impl FamilyWallet {
+    /// Initialize the family wallet.
+    ///
+    /// Sets `owner` as the Owner member, adds each address in
+    /// `initial_members` as a Member, writes default multisig and emergency
+    /// configuration, and initializes the pending and executed transaction
+    /// maps. This is a one-time operation.
+    ///
+    /// # Authorization
+    /// Requires authorization from `owner`.
+    ///
+    /// # Errors
+    /// Returns `false` when the global kill switch is active (no state change).
+    /// Panics if the wallet is already initialized or if the initial member
+    /// list exceeds `MAX_FAMILY_MEMBERS` (30, including the owner).
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn init(env: Env, owner: Address, initial_members: Vec<Address>) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -435,6 +494,22 @@ impl FamilyWallet {
         true
     }
 
+    /// Initialize the wallet and report failure instead of panicking when the
+    /// wallet already has an owner. `init` calls this helper.
+    ///
+    /// Performs the same state setup as `init`: stores `owner`, adds initial
+    /// members, and writes default configuration.
+    ///
+    /// # Authorization
+    /// Requires authorization from `owner`.
+    ///
+    /// # Errors
+    /// Returns `false` when the global kill switch is active or the wallet is
+    /// already initialized. Panics if `initial_members.len() + 1` exceeds
+    /// `MAX_FAMILY_MEMBERS` (30).
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn try_initialize(env: Env, owner: Address, initial_members: Vec<Address>) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -540,6 +615,22 @@ impl FamilyWallet {
         true
     }
 
+    /// Add a new family member with an explicit role and spending limit.
+    ///
+    /// # Authorization
+    /// Requires authorization from `admin`, who must be Owner or Admin with a
+    /// non-expired role.
+    ///
+    /// # Errors
+    /// Panics if the wallet is paused or not initialized. Returns
+    /// `Error::InvalidRole` if `role` is `Owner`, `Error::Unauthorized` if
+    /// `admin` is not Owner/Admin, `Error::InvalidSpendingLimit` if the limit is
+    /// negative, and `Error::MemberAlreadyExists` if the address is already a
+    /// member.
+    ///
+    /// # Events
+    /// Emits `member` (`MemberAddedEvent`) and `role_grnt`
+    /// (`RoleGrantedEvent`) events, and records an access-audit entry.
     pub fn add_member(
         env: Env,
         admin: Address,
@@ -621,6 +712,17 @@ impl FamilyWallet {
         Ok(true)
     }
 
+    /// Return the stored member record for `member_address`, or `None` if the
+    /// address is not a family member.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Panics if the wallet is not initialized.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_member(env: Env, member_address: Address) -> Option<FamilyMember> {
         let members: Map<Address, FamilyMember> = env
             .storage()
@@ -781,6 +883,22 @@ impl FamilyWallet {
         }
     }
 
+    /// Validate that `caller` may spend `amount` under both the basic spending
+    /// rules and any configured precision limits (minimum precision, maximum
+    /// single transaction, and cumulative period limits).
+    ///
+    /// # Authorization
+    /// No signature auth. Validity is checked against stored member state.
+    ///
+    /// # Errors
+    /// Returns `Error::InvalidAmount` for non-positive amounts,
+    /// `Error::Unauthorized` if basic spending rules reject the caller or
+    /// amount, `Error::MemberNotFound` if `caller` is not a member, and
+    /// `Error::InvalidPrecisionConfig` or `Error::InvalidSpendingLimit` if the
+    /// precision rules reject the spend.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn validate_precision_spending(
         env: Env,
         caller: Address,
@@ -901,6 +1019,28 @@ impl FamilyWallet {
         Ok(true)
     }
 
+    /// Create a multisig proposal for a transaction, or execute it directly
+    /// when the resolved transaction type requires no multisig approval.
+    ///
+    /// Withdrawal data is normalized to `RegularWithdrawal` or
+    /// `LargeWithdrawal` based on the `RegularWithdrawal` spending limit. If
+    /// the proposer is an authorized signer and their signature alone meets
+    /// the threshold, the transaction executes immediately and `0` is
+    /// returned. Otherwise a `PendingTransaction` is stored with the proposer's
+    /// signature and its `tx_id` is returned.
+    ///
+    /// # Authorization
+    /// Requires authorization from `proposer`, who must be a family member with
+    /// at least `FamilyRole::Member` and a non-expired role.
+    ///
+    /// # Errors
+    /// Panics if the wallet is paused, if the proposer is not a family member,
+    /// if the proposer's role is insufficient or expired, or if the required
+    /// multisig configuration is missing.
+    ///
+    /// # Events
+    /// Emits the events of the executed transaction when immediate execution
+    /// occurs. Emits no events when a proposal is stored.
     pub fn propose_transaction(
         env: Env,
         proposer: Address,
@@ -1038,6 +1178,29 @@ impl FamilyWallet {
         tx_id
     }
 
+    /// Add `signer`'s signature to a pending multisig transaction and execute
+    /// the transaction once valid signatures reach the configured threshold.
+    ///
+    /// Only signatures from signers in the current configuration for the
+    /// transaction type count toward quorum. When quorum is reached the
+    /// transaction is executed, removed from pending storage, and recorded in
+    /// executed-transaction metadata.
+    ///
+    /// # Authorization
+    /// Requires authorization from `signer`, who must be a family member with
+    /// at least `FamilyRole::Member` and must be in the current signer list for
+    /// the transaction type.
+    ///
+    /// # Errors
+    /// Panics if the kill switch is active, the wallet is paused, the wallet is
+    /// not initialized, the transaction does not exist, or the multisig
+    /// configuration is missing. Returns `Error::SignerNotMember` if the signer
+    /// is not a member or not an authorized signer, `Error::TransactionExpired`
+    /// if the proposal has passed `expires_at`, and
+    /// `Error::DuplicateSignature` if the signer already signed.
+    ///
+    /// # Events
+    /// Emits the events of the executed transaction when quorum is reached.
     pub fn sign_transaction(env: Env, signer: Address, tx_id: u64) -> Result<bool, Error> {
         remitwise_common::require_no_active_kill_switch(&env)
             .unwrap_or_else(|e| soroban_sdk::panic_with_error!(&env, e));
@@ -1423,6 +1586,23 @@ impl FamilyWallet {
         true
     }
 
+    /// Add or overwrite a family member using the legacy path.
+    ///
+    /// Unlike `add_member`, this overwrites an existing record for `member` and
+    /// forces the spending limit to `0` (unlimited) with no precision limits.
+    ///
+    /// # Authorization
+    /// Requires authorization from `caller`, who must be Owner or Admin with a
+    /// non-expired role.
+    ///
+    /// # Errors
+    /// Returns `false` when the kill switch is active. Panics if the wallet is
+    /// paused or not initialized, if `role` is `Owner`, if `caller` is not
+    /// Owner/Admin, or if `caller`'s role has expired.
+    ///
+    /// # Events
+    /// Emits a `role_grnt` (`RoleGrantedEvent`) event and records an
+    /// access-audit entry.
     pub fn add_family_member(env: Env, caller: Address, member: Address, role: FamilyRole) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -1564,6 +1744,17 @@ impl FamilyWallet {
         }
     }
 
+    /// Return the pending multisig transaction with id `tx_id`, or `None` if it
+    /// does not exist.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Panics if the pending-transaction storage is not initialized.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_pending_transaction(env: Env, tx_id: u64) -> Option<PendingTransaction> {
         let pending_txs: Map<u64, PendingTransaction> = env
             .storage()
@@ -1637,10 +1828,32 @@ impl FamilyWallet {
         }
     }
 
+    /// Return the multisig configuration for `tx_type`, or `None` if it has not
+    /// been configured.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_multisig_config(env: Env, tx_type: TransactionType) -> Option<MultiSigConfig> {
         env.storage().instance().get(&Self::get_config_key(tx_type))
     }
 
+    /// Return the member record for `member`, or `None` if the address is not
+    /// a family member.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Panics if the wallet is not initialized.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_family_member(env: Env, member: Address) -> Option<FamilyMember> {
         let members: Map<Address, FamilyMember> = env
             .storage()
@@ -1687,6 +1900,16 @@ impl FamilyWallet {
         get_cross_contract_epoch(&env)
     }
 
+    /// Return the wallet owner address.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Panics if the wallet is not initialized.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_owner(env: Env) -> Address {
         env.storage()
             .instance()
@@ -1694,10 +1917,31 @@ impl FamilyWallet {
             .unwrap_or_else(|| panic!("Wallet not initialized"))
     }
 
+    /// Return the current emergency-transfer configuration, or `None` if it
+    /// has not been set.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_emergency_config(env: Env) -> Option<EmergencyConfig> {
         env.storage().instance().get(&symbol_short!("EM_CONF"))
     }
 
+    /// Return `true` if emergency mode is enabled, otherwise `false`.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn is_emergency_mode(env: Env) -> bool {
         env.storage()
             .instance()
@@ -1705,6 +1949,17 @@ impl FamilyWallet {
             .unwrap_or(false)
     }
 
+    /// Return the ledger timestamp of the last emergency transfer, or `None`
+    /// if no emergency transfer has been executed.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_last_emergency_at(env: Env) -> Option<u64> {
         let ts: u64 = env
             .storage()
@@ -1981,6 +2236,17 @@ impl FamilyWallet {
         removed_count
     }
 
+    /// Return cached storage statistics for the wallet. Returns all-zero
+    /// statistics when none have been recorded yet.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_storage_stats(env: Env) -> StorageStats {
         env.storage()
             .instance()
@@ -2043,6 +2309,17 @@ impl FamilyWallet {
         true
     }
 
+    /// Return the role-expiry timestamp for `address`, or `None` if no expiry
+    /// is set.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_role_expiry_public(env: Env, address: Address) -> Option<u64> {
         Self::get_role_expiry(&env, &address)
     }
@@ -2279,6 +2556,24 @@ impl FamilyWallet {
         true
     }
 
+    /// Pause the wallet and record the reason for the pause.
+    ///
+    /// State-changing entrypoints that call `require_not_paused` are rejected
+    /// while the wallet is paused.
+    ///
+    /// # Authorization
+    /// Requires authorization from `caller`, who must have at least
+    /// `FamilyRole::Admin` and must be the configured pause admin (or the Owner
+    /// when no pause admin is set).
+    ///
+    /// # Errors
+    /// Returns `false` when the kill switch is active. Panics if the wallet is
+    /// not initialized, if `caller` lacks the Admin role or has an expired
+    /// role, or if `caller` is not the pause admin.
+    ///
+    /// # Events
+    /// Publishes `("wallet", "paused")` with a `PauseEvent`, and records an
+    /// access-audit entry.
     pub fn pause(env: Env, caller: Address, reason: Symbol) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -2309,6 +2604,20 @@ impl FamilyWallet {
         true
     }
 
+    /// Unpause the wallet.
+    ///
+    /// # Authorization
+    /// Requires authorization from `caller`, who must be the configured pause
+    /// admin (or the Owner when no pause admin is set) and must have a
+    /// non-expired role.
+    ///
+    /// # Errors
+    /// Returns `false` when the kill switch is active. Panics if the wallet is
+    /// not initialized, if `caller` is not the pause admin, or if `caller`'s
+    /// role has expired.
+    ///
+    /// # Events
+    /// Publishes `("wallet", "unpaused")` and records an access-audit entry.
     pub fn unpause(env: Env, caller: Address) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -2336,6 +2645,18 @@ impl FamilyWallet {
         true
     }
 
+    /// Set the address allowed to pause and unpause the wallet.
+    ///
+    /// # Authorization
+    /// Requires authorization from `caller`, who must have at least
+    /// `FamilyRole::Owner` and a non-expired role.
+    ///
+    /// # Errors
+    /// Returns `false` when the kill switch is active. Panics if `caller` is
+    /// not an Owner or has an expired role.
+    ///
+    /// # Events
+    /// Records an access-audit entry; emits no contract event.
     pub fn set_pause_admin(env: Env, caller: Address, new_admin: Address) -> bool {
         if remitwise_common::require_no_active_kill_switch(&env).is_err() {
             return false;
@@ -2355,6 +2676,16 @@ impl FamilyWallet {
         true
     }
 
+    /// Return `true` if the wallet is currently paused.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn is_paused(env: Env) -> bool {
         Self::get_global_paused(&env)
     }
@@ -2365,6 +2696,17 @@ impl FamilyWallet {
         env.storage().instance().get(&symbol_short!("PAUSED_AT"))
     }
 
+    /// Return the stored contract version, or the crate `CONTRACT_VERSION`
+    /// default when no version has been set.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_version(env: Env) -> u32 {
         env.storage()
             .instance()
@@ -2797,6 +3139,20 @@ impl FamilyWallet {
         count
     }
 
+    /// Return up to the last `limit` entries from the access-audit trail in
+    /// chronological order.
+    ///
+    /// This legacy read has no caller authorization check. Prefer the
+    /// admin-gated, cursor-paginated `get_access_audit_page` where possible.
+    ///
+    /// # Authorization
+    /// None (read-only).
+    ///
+    /// # Errors
+    /// Does not panic.
+    ///
+    /// # Events
+    /// Emits no events.
     pub fn get_access_audit(env: Env, limit: u32) -> Vec<AccessAuditEntry> {
         let entries: Vec<AccessAuditEntry> = env
             .storage()
@@ -2813,6 +3169,23 @@ impl FamilyWallet {
         out
     }
 
+    /// Admin-gated, cursor-paginated read of the access-audit trail.
+    ///
+    /// `from_index` is the inclusive zero-based index of the first entry.
+    /// `limit` is clamped: `0` uses `DEFAULT_AUDIT_PAGE_LIMIT` (20) and values
+    /// above `MAX_AUDIT_PAGE_LIMIT` (50) are capped. An out-of-range
+    /// `from_index` returns an empty page with `next_cursor` set to the log
+    /// length. Stop paging when `next_cursor == total` or the page is empty.
+    ///
+    /// # Authorization
+    /// Requires authorization from `caller`, who must have at least
+    /// `FamilyRole::Admin`.
+    ///
+    /// # Errors
+    /// Panics if `caller` lacks the Admin role or has an expired role.
+    ///
+    /// # Events
+    /// Emits no events.
     // Owner/Admin only: audit data is privacy-sensitive — reveals who accessed
     // what and when, so Members are excluded from reading the full trail.
     //
