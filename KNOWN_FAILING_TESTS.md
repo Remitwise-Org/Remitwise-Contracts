@@ -4,6 +4,8 @@ The following 11 tests are explicitly quarantined with `#[ignore = "..."]`. They
 
 | Test | Crate | Reason / Observed vs Expected |
 | --- | --- | --- |
+| `tests::test_canonicalise_symbol_empty_panics` | `remitwise-common` | Observed: empty symbol does not panic with expected message. Expected: panic with "symbol input must contain between 1 and 32 characters" |
+| `stable_currency_tests::rejects_special_char_token` | `remitwise-common` | Observed: panics inside `Symbol::new` on `$` character. Expected: returns `Err(StableCurrencyError::UnsupportedCurrency)` |
 | `amount::tests::checked_sub_is_exact` | `remitwise-common` | Observed: panics or underflow mismatch on `checked_sub_amount(0, 1)`. Expected: `Err(AmountOverflowError)` |
 | `tests::distributes_using_basis_points_denomination` | `remitwise-common` | Observed: remainder 900,000 allocated to last bucket so sum is 1,000,000. Expected: sum 100,000 |
 | `test_wasm_artifacts_respect_documented_size_budgets` | `orchestrator` | Observed: missing downstream `.wasm` artifacts (`remittance_split`, `savings_goals`, `bill_payments`, `insurance`, `family_wallet`). Expected: all `.wasm` files exist and fit budget |

@@ -28,12 +28,12 @@ fmt:
 clippy:
     cargo clippy --workspace
 
-# Build every contract's release WASM -- see Makefile's `wasm` target.
+# Build release WASMs for contracts consumed by bindings -- see Makefile's `wasm` target.
 wasm:
     @make wasm
 
 # Regenerate TypeScript client bindings from each contract's WASM -- see
-# Makefile's `bindings` target.
+# Makefile's `bindings` target (fails fast if a WASM is missing).
 bindings:
     @make bindings
 

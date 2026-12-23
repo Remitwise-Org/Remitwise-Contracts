@@ -1291,6 +1291,13 @@ pub fn distribute_pro_rata(total: i128, weights: &[u32], total_weight: u32, out:
         "weights and out must have the same length"
     );
 
+    debug_assert!(
+        weights.iter().sum::<u32>() == total_weight,
+        "weights must sum to total_weight: sum={wasm} total_weight={total_weight}",
+        wasm = weights.iter().sum::<u32>(),
+        total_weight = total_weight,
+    );
+
     let n = weights.len();
 
     // All buckets except the last: standard pro-rata floor allocation.
