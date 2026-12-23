@@ -22,10 +22,10 @@ members = [
     "integration_tests",
     "remitwise-common",
     "savings_goals",
+    "remittance_split",
 ]
 exclude = [
     "insurance",
-    "remittance_split",
 ]
 default-members = [
     "family_wallet",
