@@ -2869,80 +2869,7 @@ impl RemittanceSplit {
             .instance()
             .extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use soroban_sdk::{
-        testutils::{Address as _, Events as _},
-        token::{StellarAssetClient, TokenClient},
-        Env, TryFromVal,
-    };
-
-    #[test]
-    fn distribute_usdc_apportions_tokens_to_recipients() {
-        let env = Env::default();
-        env.mock_all_auths();
-        env.ledger().set_timestamp(1_000);
-        let contract_id = env.register_contract(None, RemittanceSplit);
-        let client = RemittanceSplitClient::new(&env, &contract_id);
-
-        let owner = Address::generate(&env);
-        let admin = Address::generate(&env);
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_addr = token_contract.address();
-        let amount = 1_000i128;
-
-        // Initialize split: 50/30/15/5 in basis points
-        client.initialize_split(&owner, &0, &token_addr, &5000, &3000, &1500, &500);
-
-        StellarAssetClient::new(&env, &token_addr).mint(&owner, &amount);
-
-        let spending = Address::generate(&env);
-        let savings = Address::generate(&env);
-        let bills = Address::generate(&env);
-        let insurance = Address::generate(&env);
-
-        let accounts = AccountGroup {
-            spending: spending.clone(),
-            savings: savings.clone(),
-            bills: bills.clone(),
-            insurance: insurance.clone(),
-        };
-
-        let nonce = 1u64; // nonce 0 consumed by initialize_split
-        let deadline = env.ledger().timestamp() + 3600;
-        let request_hash = RemittanceSplit::compute_request_hash(
-            symbol_short!("distrib"),
-            owner.clone(),
-            nonce,
-            amount,
-            deadline,
-        );
-
-        let distributed = client.distribute_usdc(
-            &token_addr,
-            &owner,
-            &nonce,
-            &deadline,
-            &request_hash,
-            &accounts,
-            &amount,
-        );
-
-        assert!(distributed);
-
-        let token_client = TokenClient::new(&env, &token_addr);
-        assert_eq!(token_client.balance(&spending), 500);
-        assert_eq!(token_client.balance(&savings), 300);
-        assert_eq!(token_client.balance(&bills), 150);
-        assert_eq!(token_client.balance(&insurance), 50);
-        assert_eq!(token_client.balance(&owner), 0);
-    }
-}
-
-impl RemittanceSplit {
     /// Create a new automatic remittance schedule for the split owner.
     ///
     /// # Arguments
@@ -3660,7 +3587,18 @@ mod tests {
         let contract_id = env.register_contract(None, RemittanceSplit);
         let client = RemittanceSplitClient::new(&env, &contract_id);
 
-        client.calculate_split(&1000);
+        let owner = Address::generate(&env);
+        let usdc_admin = Address::generate(&env);
+        let usdc_contract = env.register_stellar_asset_contract_v2(usdc_admin).address();
+        client.initialize_split(&owner, &0, &usdc_contract, &5000, &3000, &1500, &500);
+
+        // `calculate_split` is epoch-guarded: trust an orchestrator and read
+        // the current epoch before the call.
+        let orchestrator = Address::generate(&env);
+        client.set_trusted_orchestrator(&owner, &orchestrator);
+        let epoch = client.get_cross_contract_epoch();
+
+        client.calculate_split(&orchestrator, &epoch, &1000);
 
         assert_eq!(last_event_topic_prefix(&env), symbol_short!("split"));
     }

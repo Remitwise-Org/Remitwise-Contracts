@@ -55,7 +55,30 @@ fn init(
     let token_admin = Address::generate(env);
     let token_contract = env.register_stellar_asset_contract_v2(token_admin);
     let token = token_contract.address();
-    client.initialize_split(owner, &0, &token, &sp, &sg, &sb, &si);
+    // `initialize_split` takes basis points (must sum to 10_000), while the
+    // fixtures below express whole percentages.
+    client.initialize_split(
+        owner,
+        &0,
+        &token,
+        &(sp * 100),
+        &(sg * 100),
+        &(sb * 100),
+        &(si * 100),
+    );
+}
+
+/// Set up a trusted orchestrator and return `(orchestrator, epoch)`.
+/// `calculate_split` is epoch-guarded, so every call must pass through this.
+fn setup_orchestrator(
+    env: &Env,
+    client: &RemittanceSplitClient<'_>,
+    owner: &Address,
+) -> (Address, u64) {
+    let orchestrator = Address::generate(env);
+    client.set_trusted_orchestrator(owner, &orchestrator);
+    let epoch = client.get_cross_contract_epoch();
+    (orchestrator, epoch)
 }
 
 // ─── happy path ──────────────────────────────────────────────────────────────
@@ -66,8 +89,9 @@ fn checked_mul_returns_correct_split_for_typical_amount() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 50, 25, 15, 10);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let amounts = client.calculate_split(&1_000i128);
+    let amounts = client.calculate_split(&orch, &epoch, &1_000i128);
 
     assert_eq!(amounts.get(0).unwrap(), 500i128); // spending 50%
     assert_eq!(amounts.get(1).unwrap(), 250i128); // savings 25%
@@ -81,8 +105,9 @@ fn checked_mul_returns_no_error_for_minimum_valid_amount() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 25, 25, 25, 25);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let amounts = client.calculate_split(&1i128);
+    let amounts = client.calculate_split(&orch, &epoch, &1i128);
     let sum: i128 = amounts.iter().sum();
     assert_eq!(sum, 1i128, "total conservation must hold for unit amount");
 }
@@ -94,8 +119,9 @@ fn checked_mul_preserves_total_at_minimum_valid_amount_boundary() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 33, 33, 33, 1);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let amounts = client.calculate_split(&1i128);
+    let amounts = client.calculate_split(&orch, &epoch, &1i128);
     let sum: i128 = amounts.iter().sum();
 
     assert_eq!(
@@ -131,8 +157,9 @@ fn checked_mul_preserves_total_one_above_minimum_valid_amount_boundary() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 33, 33, 33, 1);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let amounts = client.calculate_split(&2i128);
+    let amounts = client.calculate_split(&orch, &epoch, &2i128);
     let sum: i128 = amounts.iter().sum();
 
     assert_eq!(
@@ -167,8 +194,9 @@ fn checked_mul_succeeds_at_maximum_safe_total_boundary() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 30, 30, 20, 20);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let amounts = client.calculate_split(&MAX_SAFE_TOTAL);
+    let amounts = client.calculate_split(&orch, &epoch, &MAX_SAFE_TOTAL);
     let sum: i128 = amounts.iter().sum();
     assert_eq!(
         sum, MAX_SAFE_TOTAL,
@@ -182,9 +210,10 @@ fn checked_mul_conserves_total_for_single_category_config() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 100, 0, 0, 0);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let total = 999_999i128;
-    let amounts = client.calculate_split(&total);
+    let amounts = client.calculate_split(&orch, &epoch, &total);
     let sum: i128 = amounts.iter().sum();
     assert_eq!(sum, total);
     assert_eq!(amounts.get(0).unwrap(), total); // 100% to spending
@@ -204,9 +233,10 @@ fn checked_mul_returns_error_on_overflow() {
     // Any non-zero pct ≥ 1 will overflow when total > i128::MAX/pct.
     // 50% means the binding multiplier is 50; i128::MAX/50 + 1 overflows.
     init(&client, &env, &owner, 50, 25, 15, 10);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let overflow_total = i128::MAX / 50 + 1;
-    let result = client.try_calculate_split(&overflow_total);
+    let result = client.try_calculate_split(&orch, &epoch, &overflow_total);
     assert_eq!(
         result,
         Err(Ok(RemittanceSplitError::Overflow)),
@@ -220,8 +250,9 @@ fn checked_mul_returns_error_on_i128_max_input() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 25, 25, 25, 25);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let result = client.try_calculate_split(&i128::MAX);
+    let result = client.try_calculate_split(&orch, &epoch, &i128::MAX);
     assert_eq!(
         result,
         Err(Ok(RemittanceSplitError::Overflow)),
@@ -237,8 +268,9 @@ fn checked_mul_returns_error_on_zero_amount() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 25, 25, 25, 25);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let result = client.try_calculate_split(&0i128);
+    let result = client.try_calculate_split(&orch, &epoch, &0i128);
     assert_eq!(
         result,
         Err(Ok(RemittanceSplitError::InvalidAmount)),
@@ -252,8 +284,9 @@ fn checked_mul_returns_error_on_negative_amount() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 25, 25, 25, 25);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let result = client.try_calculate_split(&-1i128);
+    let result = client.try_calculate_split(&orch, &epoch, &-1i128);
     assert_eq!(
         result,
         Err(Ok(RemittanceSplitError::InvalidAmount)),
@@ -267,8 +300,9 @@ fn checked_mul_returns_error_on_i128_min_amount() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 25, 25, 25, 25);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
-    let result = client.try_calculate_split(&i128::MIN);
+    let result = client.try_calculate_split(&orch, &epoch, &i128::MIN);
     assert_eq!(
         result,
         Err(Ok(RemittanceSplitError::InvalidAmount)),
@@ -284,10 +318,11 @@ fn checked_mul_is_deterministic_for_identical_inputs() {
     let env = Env::default();
     let (client, owner) = new_client(&env);
     init(&client, &env, &owner, 40, 30, 20, 10);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let total = 100_000i128;
-    let first = client.calculate_split(&total);
-    let second = client.calculate_split(&total);
+    let first = client.calculate_split(&orch, &epoch, &total);
+    let second = client.calculate_split(&orch, &epoch, &total);
 
     assert_eq!(first, second, "calculate_split must be deterministic");
 }

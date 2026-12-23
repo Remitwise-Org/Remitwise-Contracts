@@ -47,9 +47,10 @@ fn test_calculate_split_with_large_amount() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 200;
-    let result = client.try_calculate_split(&large_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &large_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     assert_eq!(amounts.len(), 4);
@@ -66,9 +67,10 @@ fn test_calculate_split_near_max_safe_value() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let max_safe = i128::MAX / 100 - 1;
-    let result = client.try_calculate_split(&max_safe);
+    let result = client.try_calculate_split(&orch, &epoch, &max_safe);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     let total: i128 = amounts.iter().sum();
@@ -104,9 +106,10 @@ fn test_calculate_split_with_minimal_percentages() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 1, 1, 1, 97);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 150;
-    let result = client.try_calculate_split(&large_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &large_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     let total: i128 = amounts.iter().sum();
@@ -141,10 +144,11 @@ fn test_multiple_splits_with_large_amounts() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 300;
     for _ in 0..5 {
-        let result = client.try_calculate_split(&large_amount);
+        let result = client.try_calculate_split(&orch, &epoch, &large_amount);
         assert!(result.is_ok());
         let amounts = result.unwrap().unwrap();
         let total: i128 = amounts.iter().sum();
@@ -161,9 +165,10 @@ fn test_edge_case_i128_max_divided_by_100() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let edge_amount = i128::MAX / 100;
-    let result = client.try_calculate_split(&edge_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &edge_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     assert_eq!(amounts.len(), 4);
@@ -178,9 +183,10 @@ fn test_split_with_100_percent_to_one_category() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 100, 0, 0, 0);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 150;
-    let result = client.try_calculate_split(&large_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &large_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     assert_eq!(amounts.get(0).unwrap(), large_amount);
@@ -198,9 +204,10 @@ fn test_rounding_behavior_with_large_amounts() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 33, 33, 33, 1);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 200;
-    let result = client.try_calculate_split(&large_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &large_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     let total: i128 = amounts.iter().sum();
@@ -216,6 +223,7 @@ fn test_sequential_large_calculations() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     for amount in &[
         i128::MAX / 1000,
@@ -224,7 +232,7 @@ fn test_sequential_large_calculations() {
         i128::MAX / 150,
         i128::MAX / 100,
     ] {
-        let result = client.try_calculate_split(amount);
+        let result = client.try_calculate_split(&orch, &epoch, amount);
         assert!(result.is_ok(), "Failed for amount: {}", amount);
         let splits = result.unwrap().unwrap();
         let total: i128 = splits.iter().sum();
@@ -241,9 +249,10 @@ fn test_checked_arithmetic_prevents_silent_overflow() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 5000, 3000, 1500, 500);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     for amount in &[i128::MAX / 40, i128::MAX / 30, i128::MAX] {
-        let result = client.try_calculate_split(amount);
+        let result = client.try_calculate_split(&orch, &epoch, amount);
         assert!(
             result.is_err(),
             "Should have detected overflow for amount: {}",
@@ -261,9 +270,10 @@ fn test_insurance_remainder_calculation_with_large_values() {
     env.mock_all_auths();
 
     init(&client, &env, &owner, 40, 30, 20, 10);
+    let (orch, epoch) = setup_orchestrator(&env, &client, &owner);
 
     let large_amount = i128::MAX / 200;
-    let result = client.try_calculate_split(&large_amount);
+    let result = client.try_calculate_split(&orch, &epoch, &large_amount);
     assert!(result.is_ok());
     let amounts = result.unwrap().unwrap();
     let total: i128 = amounts.iter().sum();

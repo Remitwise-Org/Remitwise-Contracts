@@ -2895,11 +2895,11 @@ fn test_double_init_fails() {
     let token_addr = token_contract.address();
 
     // First initialize should succeed
-    let result1 = client.try_initialize_split(&owner, &0, &token_addr, &40, &30, &20, &10);
+    let result1 = client.try_initialize_split(&owner, &0, &token_addr, &4000, &3000, &2000, &1000);
     assert_eq!(result1, Ok(Ok(true)), "first init should succeed");
 
     // Second initialize should fail with AlreadyInitialized
-    let result2 = client.try_initialize_split(&owner, &1, &token_addr, &50, &25, &15, &10);
+    let result2 = client.try_initialize_split(&owner, &1, &token_addr, &5000, &2500, &1500, &1000);
     assert_eq!(
         result2,
         Err(Ok(RemittanceSplitError::AlreadyInitialized)),
@@ -3369,7 +3369,9 @@ fn test_batch_transfer_rejects_duplicate_recipients_before_transfer() {
         &amounts,
     );
     assert_eq!(result, Err(Ok(RemittanceSplitError::DuplicateRecipient)));
-    assert_eq!(harness.stellar_client.balance(&harness.owner), 0);
+    // `StellarAssetClient` has no `balance` view; read it through `TokenClient`.
+    let token_client = soroban_sdk::token::TokenClient::new(&harness.env, &harness.token_addr);
+    assert_eq!(token_client.balance(&harness.owner), 0);
 }
 
 #[test]
