@@ -1014,21 +1014,24 @@ proptest! {
         prop_assume!(domain_a != domain_b);
 
         let env = Env::default();
+        let contract_id = env.register_contract(None, VerifierTestContract);
         let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
         let pk = sk.verifying_key().to_bytes();
 
-        let mut prefixed = std::vec::Vec::new();
-        prefixed.extend_from_slice(&domain_a);
-        prefixed.extend_from_slice(&msg);
+        let prefixed = prefixed_message(&domain_a, &msg);
         let signature = sk.sign(&prefixed).to_bytes();
 
-        let valid_res = verify_signature(&env, &domain_a, &msg, &signature, &pk);
-        prop_assert_eq!(valid_res, Ok(()));
+        env.as_contract(&contract_id, || {
+            register_verifier(&env, &pk).unwrap();
 
-        let replay_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = verify_signature(&env, &domain_b, &msg, &signature, &pk);
-        }));
-        prop_assert!(replay_res.is_err(), "Signature signed for domain A replayed against domain B must fail");
+            let valid_res = verify_signature(&env, &domain_a, &msg, &signature, &pk);
+            prop_assert_eq!(valid_res, Ok(()));
+
+            let replay_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = verify_signature(&env, &domain_b, &msg, &signature, &pk);
+            }));
+            prop_assert!(replay_res.is_err(), "Signature signed for domain A replayed against domain B must fail");
+        });
     }
 }
 
