@@ -72,7 +72,7 @@ The guard performs a single instance-storage `bool` read (~250 gas units). This 
 | `bill_payments/src/lib.rs` | +38 lines — Guard on 19 write entry points |
 | `family_wallet/src/lib.rs` | +62 lines — Guard on 21 write entry points |
 | `savings_goals/src/lib.rs` | +48 lines — Guard on 19 write entry points |
-| `AGENTS.md`, `pr-description.md`, `commit_msg.txt` | Documentation |
+| `AGENTS.md`, `pr-description.md` | Documentation |
 
 > **Note:** Guards for `insurance`, `remittance_split`, `orchestrator`, and `reporting` are tracked separately and not included in this PR.
 
