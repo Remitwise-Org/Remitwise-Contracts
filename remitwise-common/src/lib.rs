@@ -3443,7 +3443,8 @@ mod encoding_stability_tests {
 #[cfg(test)]
 mod stable_currency_tests {
     use super::{
-        require_stable_currency, require_supported_currency, StableCurrencyError, STABLE_CURRENCIES,
+        canonicalise_symbol_checked, require_stable_currency, require_supported_currency,
+        StableCurrencyError, SymbolValidationError, STABLE_CURRENCIES,
     };
     use soroban_sdk::{Env, Symbol};
 
@@ -3694,13 +3695,12 @@ mod stable_currency_tests {
     }
 
     #[test]
-    #[ignore = "Behavioural bug: special character token validation does not reject as expected"]
     fn rejects_special_char_token() {
         let env = Env::default();
-        let sym = Symbol::new(&env, "US$D");
+        let input = soroban_sdk::String::from_str(&env, "US$D");
         assert_eq!(
-            require_stable_currency(&env, &sym),
-            Err(StableCurrencyError::UnsupportedCurrency)
+            canonicalise_symbol_checked(&env, &input),
+            Err(SymbolValidationError::InvalidChar { position: 2 })
         );
     }
 

@@ -1,11 +1,13 @@
 # Known Failing Tests
 
-The following 13 tests are explicitly quarantined with `#[ignore = "..."]`. They are real defects, behavioural discrepancies, or depend on downstream crate artifacts that do not build today. They are tracked here and in CI gates to ensure no new ignored or failing tests are introduced without notice.
+The following 11 tests are explicitly quarantined with `#[ignore = "..."]`. They are real defects, behavioural discrepancies, or depend on downstream crate artifacts that do not build today. They are tracked here and in CI gates to ensure no new ignored or failing tests are introduced without notice.
 
 | Test | Crate | Reason / Observed vs Expected |
 | --- | --- | --- |
 | `tests::test_canonicalise_symbol_empty_panics` | `remitwise-common` | Observed: empty symbol does not panic with expected message. Expected: panic with "symbol input must contain between 1 and 32 characters" |
 | `stable_currency_tests::rejects_special_char_token` | `remitwise-common` | Observed: panics inside `Symbol::new` on `$` character. Expected: returns `Err(StableCurrencyError::UnsupportedCurrency)` |
+| `amount::tests::checked_sub_is_exact` | `remitwise-common` | Observed: panics or underflow mismatch on `checked_sub_amount(0, 1)`. Expected: `Err(AmountOverflowError)` |
+| `tests::distributes_using_basis_points_denomination` | `remitwise-common` | Observed: remainder 900,000 allocated to last bucket so sum is 1,000,000. Expected: sum 100,000 |
 | `test_wasm_artifacts_respect_documented_size_budgets` | `orchestrator` | Observed: missing downstream `.wasm` artifacts (`remittance_split`, `savings_goals`, `bill_payments`, `insurance`, `family_wallet`). Expected: all `.wasm` files exist and fit budget |
 | `test_unsigned_rollback_bill_failure_returns_rolled_back` | `orchestrator` | Observed: returns `CrossContractCallFailed`. Expected: returns `RemittanceFlowRolledBack` |
 | `test_unsigned_rollback_insurance_failure_returns_rolled_back` | `orchestrator` | Observed: returns `CrossContractCallFailed`. Expected: returns `RemittanceFlowRolledBack` |
@@ -21,4 +23,4 @@ The following 13 tests are explicitly quarantined with `#[ignore = "..."]`. They
 - `remitwise-common`: 2 tests (limit: 4)
 - `orchestrator`: 8 tests (limit: 8)
 - `reporting`: 1 test (limit: 1)
-- Total: 13 tests
+- Total: 11 tests

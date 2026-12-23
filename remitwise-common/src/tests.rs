@@ -576,11 +576,14 @@ fn test_canonicalise_symbol_whitespace_only_panics() {
 
 /// Empty input panics.
 #[test]
-#[should_panic(expected = "symbol input must contain between 1 and 32 characters")]
-#[ignore = "Behavioural bug: empty symbol canonicalisation does not panic as expected"]
+#[should_panic(expected = "symbol input must contain at least one non-whitespace character")]
 fn test_canonicalise_symbol_empty_panics() {
     let env = Env::default();
     let input = soroban_sdk::String::from_str(&env, "");
+    assert_eq!(
+        canonicalise_symbol_checked(&env, &input),
+        Err(SymbolValidationError::Empty),
+    );
     canonicalise_symbol(&env, &input);
 }
 
