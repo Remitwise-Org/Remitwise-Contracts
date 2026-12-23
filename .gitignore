@@ -4,6 +4,26 @@
 .env
 .envrc
 *.log
+*.pdb
+check_errors.txt
+checkrun1.json
+ci_build_output.txt
+ci-feature-check-failure.md
+data_migration_test_output.txt
+gas_results.json
+gas_results_array.json
+issue1720.txt
+logs1.html
+logs2.html
+page_matches1.txt
+page_matches2.txt
+pr-description.md
+test-output.txt
+test_output_simulation.md
+tests_output.txt
+TEST_INSTRUCTIONS.md
+annotations1.json
+ERSADMINDesktopkweb-dripsRemitwise-Contracts
 
 # Generated client bindings (regenerate with `make bindings`)
 /bindings/
@@ -28,6 +48,28 @@ test-ci-local.sh
 # local verification logs
 *verification*.txt
 compile_errors_*.txt
+
+# Large build artifacts and logs
+*.pdb
+check_errors.txt
+checkrun1.json
+ci_build_output.txt
+ci-feature-check-failure.md
+data_migration_test_output.txt
+gas_results.json
+gas_results_array.json
+issue1720.txt
+logs1.html
+logs2.html
+page_matches1.txt
+page_matches2.txt
+pr-description.md
+test-output.txt
+test_output_simulation.md
+tests_output.txt
+TEST_INSTRUCTIONS.md
+annotations1.json
+ERSADMINDesktopkweb-dripsRemitwise-Contracts
 
 # Brief and BM artifacts
 brief.md

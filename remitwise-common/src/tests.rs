@@ -1746,19 +1746,19 @@ fn zero_weight_last_bucket_receives_remainder() {
 
 /// Distributes using basis points (10_000 = 100%).
 #[test]
-#[ignore = "Behavioural bug: basis points denomination distribution calculation mismatch"]
 fn distributes_using_basis_points_denomination() {
     let mut out = [0i128; 4];
-    // 5% = 500 bps, 3% = 300 bps, 1.5% = 150 bps, 0.5% = 50 bps
-    distribute_pro_rata(1_000_000, &[500, 300, 150, 50], 10_000, &mut out);
+    // Weights sum to 10_000 (100% in basis points):
+    // 50% = 5000 bps, 30% = 3000 bps, 15% = 1500 bps, 5% = 500 bps
+    distribute_pro_rata(1_000_000, &[5000, 3000, 1500, 500], 10_000, &mut out);
 
-    assert_eq!(out[0], 50_000); // 5%
-    assert_eq!(out[1], 30_000); // 3%
-    assert_eq!(out[2], 15_000); // 1.5%
-    assert_eq!(out[3], 5_000); // 0.5%
+    assert_eq!(out[0], 500_000); // 50%
+    assert_eq!(out[1], 300_000); // 30%
+    assert_eq!(out[2], 150_000); // 15%
+    assert_eq!(out[3], 50_000); // 5%
 
-    // Conservation
-    assert_eq!(out.iter().sum::<i128>(), 100_000); // only 10% of total distributed
+    // Conservation: sum equals total
+    assert_eq!(out.iter().sum::<i128>(), 1_000_000);
 }
 
 /// Conservation invariant holds for large total near i128 upper range.

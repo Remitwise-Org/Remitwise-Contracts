@@ -89,10 +89,16 @@ pub fn checked_add_amount(a: i128, b: i128) -> Result<i128, AmountOverflowError>
 
 /// Checked subtraction of `b` from `a`.
 ///
-/// Returns [`AmountOverflowError`] on underflow instead of wrapping or
-/// saturating. Used when reducing an owner's unpaid total by a bill amount.
+/// Returns [`AmountOverflowError`] when the result would be negative or
+/// when `a.checked_sub(b)` would overflow. Used when reducing an owner's
+/// unpaid total by a bill amount — an unpaid total must never go negative,
+/// so a subtraction that would cross below zero is treated as an overflow.
 pub fn checked_sub_amount(a: i128, b: i128) -> Result<i128, AmountOverflowError> {
-    a.checked_sub(b).ok_or(AmountOverflowError)
+    let result = a.checked_sub(b).ok_or(AmountOverflowError)?;
+    if result < 0 {
+        return Err(AmountOverflowError);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -161,12 +167,30 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Behavioural bug: checked_sub underflow handling mismatch"]
     fn checked_sub_is_exact() {
         assert_eq!(
             checked_sub_amount(2 * MAX_AMOUNT, MAX_AMOUNT),
             Ok(MAX_AMOUNT)
         );
         assert_eq!(checked_sub_amount(0, 1), Err(AmountOverflowError));
+    }
+
+    /// Property test: `checked_sub_amount` never returns a negative result.
+    /// A non-negative dividend and non-negative subtrahend must either produce
+    /// a non-negative result or an `Err`.
+    proptest! {
+        #[test]
+        fn checked_sub_amount_never_negative(
+            a in 0i128..=MAX_AMOUNT,
+            b in 0i128..=MAX_AMOUNT,
+        ) {
+            match checked_sub_amount(a, b) {
+                Ok(result) => assert!(
+                    result >= 0,
+                    "checked_sub_amount({a}, {b}) returned negative {result}"
+                ),
+                Err(_) => {}
+            }
+        }
     }
 }
