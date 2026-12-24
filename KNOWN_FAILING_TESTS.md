@@ -1,6 +1,6 @@
 # Known Failing Tests
 
-The following 11 tests are explicitly quarantined with `#[ignore = "..."]`. They are real defects, behavioural discrepancies, or depend on downstream crate artifacts that do not build today. They are tracked here and in CI gates to ensure no new ignored or failing tests are introduced without notice.
+The following 9 tests are explicitly quarantined with `#[ignore = "..."]`. They are real defects, behavioural discrepancies, or depend on downstream crate artifacts that do not build today. They are tracked here and in CI gates to ensure no new ignored or failing tests are introduced without notice.
 
 | Test | Crate | Reason / Observed vs Expected |
 | --- | --- | --- |
@@ -9,8 +9,6 @@ The following 11 tests are explicitly quarantined with `#[ignore = "..."]`. They
 | `amount::tests::checked_sub_is_exact` | `remitwise-common` | Observed: panics or underflow mismatch on `checked_sub_amount(0, 1)`. Expected: `Err(AmountOverflowError)` |
 | `tests::distributes_using_basis_points_denomination` | `remitwise-common` | Observed: remainder 900,000 allocated to last bucket so sum is 1,000,000. Expected: sum 100,000 |
 | `test_wasm_artifacts_respect_documented_size_budgets` | `orchestrator` | Observed: missing downstream `.wasm` artifacts (`remittance_split`, `savings_goals`, `bill_payments`, `insurance`, `family_wallet`). Expected: all `.wasm` files exist and fit budget |
-| `test_unsigned_rollback_bill_failure_returns_rolled_back` | `orchestrator` | Observed: returns `CrossContractCallFailed`. Expected: returns `RemittanceFlowRolledBack` |
-| `test_unsigned_rollback_insurance_failure_returns_rolled_back` | `orchestrator` | Observed: returns `CrossContractCallFailed`. Expected: returns `RemittanceFlowRolledBack` |
 | `test_fanout_flow_does_not_compensate_on_bill_failure` | `orchestrator` | Observed: error variant mismatch on fanout step failure. Expected: `CrossContractCallFailed` without compensation |
 | `tests_nonce_eviction::signed_flow_replay_uses_used_set_and_old_nonce_uses_sequential_counter` | `orchestrator` | Observed: aborts with `HostError: Error(WasmVm, InvalidAction)`. Expected: clean rejection with `InvalidNonce` |
 | `tests_nonce_eviction::used_nonce_eviction_keeps_stale_replay_closed` | `orchestrator` | Observed: aborts with `HostError: Error(WasmVm, InvalidAction)`. Expected: clean eviction and replay rejection |
@@ -21,6 +19,6 @@ The following 11 tests are explicitly quarantined with `#[ignore = "..."]`. They
 ## Summary of Ignored Counts
 
 - `remitwise-common`: 2 tests (limit: 4)
-- `orchestrator`: 8 tests (limit: 8)
+- `orchestrator`: 6 tests (limit: 8)
 - `reporting`: 1 test (limit: 1)
-- Total: 11 tests
+- Total: 9 tests
