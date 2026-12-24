@@ -9,7 +9,7 @@ use soroban_sdk::{
 
 #[allow(dead_code)]
 mod interface {
-    use soroban_sdk::{contractclient, Address, Env, Vec};
+    use soroban_sdk::{contractclient, Address, Env, Symbol, Vec};
 
     /// Shared prefix for the cross-contract epoch arguments every privileged
     /// downstream call now carries.  `(orchestrator, epoch)` is appended to the
@@ -64,13 +64,15 @@ mod interface {
 
     #[contractclient(name = "InsuranceClient")]
     pub trait InsuranceInterface {
+        /// Mirrors `insurance::pay_premium`: `true` on success, `false` when
+        /// the policy is missing, inactive, or not owned by `caller`.
         fn pay_premium(
             env: Env,
             orchestrator: Address,
             epoch: u64,
             caller: Address,
             policy_id: u32,
-        );
+        ) -> bool;
         fn bump_cross_contract_epoch(env: Env, orchestrator: Address);
         fn get_cross_contract_epoch(env: Env) -> u64;
     }
@@ -457,20 +459,33 @@ enum StepOutcome {
     InvocationFailure,
 }
 
-fn classify_call<T, E1, E2, E3>(r: Result<Result<T, E1>, Result<E2, E3>>) -> StepOutcome {
+/// Whether a downstream error came from the callee's own logic (a returned
+/// error or `panic_with_error!`) rather than an abort (`panic!`, missing
+/// function, host failure). Mirrors `soroban_sdk::InvokeError::from(Error)`:
+/// interfaces with plain return types decode *every* failure as
+/// `soroban_sdk::Error`, so the error type has to be inspected.
+fn is_contract_error(e: &soroban_sdk::Error) -> bool {
+    e.is_type(soroban_sdk::xdr::ScErrorType::Contract)
+}
+
+fn classify_call<T, E1, E3>(
+    r: Result<Result<T, E1>, Result<soroban_sdk::Error, E3>>,
+) -> StepOutcome {
     match r {
         Ok(Ok(_)) => StepOutcome::Success,
-        Err(Ok(_)) => StepOutcome::ContractRejection,
-        Err(Err(_)) | Ok(Err(_)) => StepOutcome::InvocationFailure,
+        Err(Ok(e)) if is_contract_error(&e) => StepOutcome::ContractRejection,
+        Err(_) | Ok(Err(_)) => StepOutcome::InvocationFailure,
     }
 }
 
-fn classify_premium<E1, E2, E3>(r: Result<Result<bool, E1>, Result<E2, E3>>) -> StepOutcome {
+fn classify_premium<E1, E3>(
+    r: Result<Result<bool, E1>, Result<soroban_sdk::Error, E3>>,
+) -> StepOutcome {
     match r {
         Ok(Ok(true)) => StepOutcome::Success,
         Ok(Ok(false)) => StepOutcome::ContractRejection,
-        Err(Ok(_)) => StepOutcome::ContractRejection,
-        Err(Err(_)) | Ok(Err(_)) => StepOutcome::InvocationFailure,
+        Err(Ok(e)) if is_contract_error(&e) => StepOutcome::ContractRejection,
+        Err(_) | Ok(Err(_)) => StepOutcome::InvocationFailure,
     }
 }
 
@@ -514,6 +529,13 @@ pub enum OrchestratorError {
     /// A route id was zero. Object ids are 1-based, so 0 is never a valid
     /// goal/bill/policy id.
     InvalidRoute = 16,
+    /// The configured `emergency_killswitch` reports the module or function as
+    /// paused, or could not be queried (fails closed).
+    EmergencyPaused = 17,
+    /// A configured downstream rejected `bump_cross_contract_epoch` or reported
+    /// an epoch other than the orchestrator's new epoch; the whole bump
+    /// transaction reverts.
+    DownstreamEpochBumpFailed = 18,
 }
 
 #[contract]
@@ -935,7 +957,7 @@ impl Orchestrator {
             .publish((symbol_short!("orch"), symbol_short!("flow_ep")), epoch);
 
         // --- #1339: read all dependency addresses and IDs in one pass ----------
-        let routing = FlowRouting::for_executor(&env, &executor)?;
+        let routing = FlowRouting::for_executor(env, executor)?;
 
         // --- #1339: single cross-contract call to fetch the configured split ---
         // `calculate_split` returns [spending, savings, bills, insurance] amounts.
@@ -956,27 +978,27 @@ impl Orchestrator {
             return Err(OrchestratorError::InvalidAmount);
         }
 
-        let s_res = interface::SavingsGoalsClient::new(&env, &routing.savings).try_add_to_goal(
+        let s_res = interface::SavingsGoalsClient::new(env, &routing.savings).try_add_to_goal(
             &orch,
             &epoch,
-            &executor,
+            executor,
             &routing.goal_id,
             &savings_amt,
         );
         let s_ok = matches!(classify_call(s_res), StepOutcome::Success);
 
-        let b_res = interface::BillPaymentsClient::new(&env, &routing.bills).try_pay_bill(
+        let b_res = interface::BillPaymentsClient::new(env, &routing.bills).try_pay_bill(
             &orch,
             &epoch,
-            &executor,
+            executor,
             &routing.bill_id,
         );
         let b_ok = matches!(classify_call(b_res), StepOutcome::Success);
 
-        let i_res = interface::InsuranceClient::new(&env, &routing.insurance).try_pay_premium(
+        let i_res = interface::InsuranceClient::new(env, &routing.insurance).try_pay_premium(
             &orch,
             &epoch,
-            &executor,
+            executor,
             &routing.policy_id,
         );
         let i_ok = matches!(classify_premium(i_res), StepOutcome::Success);
@@ -1495,12 +1517,26 @@ impl Orchestrator {
             }
         }
         if let Some(addr) = env.storage().instance().get(&symbol_short!("SG_ADDR")) {
-            let _ =
-                interface::SavingsGoalsClient::new(env, &addr).try_bump_cross_contract_epoch(&orch);
+            let client = interface::SavingsGoalsClient::new(env, &addr);
+            if client.try_bump_cross_contract_epoch(&orch).is_err()
+                || !matches!(
+                    client.try_get_cross_contract_epoch(),
+                    Ok(Ok(epoch)) if epoch == expected_epoch
+                )
+            {
+                return Self::fail_downstream_epoch_bump(env, symbol_short!("savings"));
+            }
         }
         if let Some(addr) = env.storage().instance().get(&symbol_short!("BP_ADDR")) {
-            let _ =
-                interface::BillPaymentsClient::new(env, &addr).try_bump_cross_contract_epoch(&orch);
+            let client = interface::BillPaymentsClient::new(env, &addr);
+            if client.try_bump_cross_contract_epoch(&orch).is_err()
+                || !matches!(
+                    client.try_get_cross_contract_epoch(),
+                    Ok(Ok(epoch)) if epoch == expected_epoch
+                )
+            {
+                return Self::fail_downstream_epoch_bump(env, symbol_short!("bills"));
+            }
         }
         if let Some(addr) = env.storage().instance().get(&symbol_short!("INS_ADDR")) {
             let client = interface::InsuranceClient::new(env, &addr);
@@ -2534,8 +2570,9 @@ mod tests_nonce_eviction {
             _epoch: u64,
             _user: Address,
             _goal_id: u32,
-            _amount: i128,
-        ) {
+            amount: i128,
+        ) -> i128 {
+            amount
         }
         pub fn pay_bill(
             _env: Env,
@@ -2551,7 +2588,8 @@ mod tests_nonce_eviction {
             _epoch: u64,
             _user: Address,
             _policy_id: u32,
-        ) {
+        ) -> bool {
+            true
         }
         pub fn remove_from_goal(
             _env: Env,

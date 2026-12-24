@@ -36,8 +36,9 @@ impl MockContract {
         _epoch: u64,
         _caller: Address,
         _goal_id: u32,
-        _amount: i128,
-    ) {
+        amount: i128,
+    ) -> i128 {
+        amount
     }
     pub fn pay_bill(
         _env: Env,
@@ -53,7 +54,8 @@ impl MockContract {
         _epoch: u64,
         _caller: Address,
         _policy_id: u32,
-    ) {
+    ) -> bool {
+        true
     }
     // Compensation / reverse methods for rollback support.
     pub fn remove_from_goal(
@@ -82,6 +84,21 @@ impl MockContract {
         _policy_id: u32,
         _amount: i128,
     ) {
+    }
+    // Cross-contract epoch lockstep, backed by instance storage so tests can
+    // read back the real downstream epoch (e.g. to assert it is unchanged
+    // after the orchestrator's transaction reverts).
+    pub fn bump_cross_contract_epoch(env: Env, _orchestrator: Address) -> u64 {
+        let key = symbol_short!("EPOCH");
+        let epoch: u64 = env.storage().instance().get(&key).unwrap_or(0) + 1;
+        env.storage().instance().set(&key, &epoch);
+        epoch
+    }
+    pub fn get_cross_contract_epoch(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("EPOCH"))
+            .unwrap_or(0)
     }
 }
 
@@ -399,11 +416,12 @@ mod mock_recording {
             _epoch: u64,
             _user: Address,
             goal_id: u32,
-            _amount: i128,
-        ) {
+            amount: i128,
+        ) -> i128 {
             env.storage()
                 .instance()
                 .set(&symbol_short!("GOAL"), &goal_id);
+            amount
         }
         pub fn pay_bill(
             env: Env,
@@ -422,10 +440,11 @@ mod mock_recording {
             _epoch: u64,
             _user: Address,
             policy_id: u32,
-        ) {
+        ) -> bool {
             env.storage()
                 .instance()
                 .set(&symbol_short!("POL"), &policy_id);
+            true
         }
         pub fn remove_from_goal(
             _env: Env,
@@ -633,7 +652,7 @@ fn test_execute_flow_success() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     init_orchestrator(&env, &client, &owner);
 
@@ -718,7 +737,7 @@ fn test_lock_recovery_after_failure() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -1899,7 +1918,7 @@ fn test_unsigned_bill_failure_returns_cross_contract_error() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -1942,7 +1961,7 @@ fn test_unsigned_insurance_failure_returns_cross_contract_error() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -1985,7 +2004,7 @@ fn test_unsigned_rollback_first_step_fails_no_compensation() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -2249,7 +2268,7 @@ fn test_flow_lifecycle_events_order() {
     let env = Env::default();
     env.mock_all_auths();
 
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     init_orchestrator(&env, &client, &owner);
     let caller = Address::generate(&env);
@@ -2956,7 +2975,7 @@ mod mock_hostile_all_fail {
 fn test_exec_lock_released_when_hostile_downstream_fails_savings() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -2991,7 +3010,7 @@ fn test_exec_lock_released_when_hostile_downstream_fails_savings() {
 fn test_exec_lock_released_when_hostile_downstream_fails_bill() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -3027,7 +3046,7 @@ fn test_exec_lock_released_when_hostile_downstream_fails_bill() {
 fn test_lock_recovers_for_subsequent_valid_call_after_hostile_failure() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let rs = env.register_contract(None, MockContract);
@@ -3055,7 +3074,7 @@ fn test_lock_recovers_for_subsequent_valid_call_after_hostile_failure() {
     assert!(!client.get_execution_state());
 
     // Second call on a fresh orchestrator with well-behaved downstream — must succeed.
-    let (orch2_id, client2) = register_orchestrator(&env);
+    let (_, client2) = register_orchestrator(&env);
     let owner2 = Address::generate(&env);
     let fw2 = env.register_contract(None, MockContract);
     let rs2 = env.register_contract(None, MockContract);
@@ -3086,7 +3105,7 @@ fn test_lock_recovers_for_subsequent_valid_call_after_hostile_failure() {
 fn test_split_0_allocations_returns_invalid_amount_and_releases_lock() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let mock_id = env.register_contract(None, mock_split_0::Contract);
@@ -3119,7 +3138,7 @@ fn test_split_0_allocations_returns_invalid_amount_and_releases_lock() {
 fn test_split_1_allocation_returns_invalid_amount_and_releases_lock() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let mock_id = env.register_contract(None, mock_split_1::Contract);
@@ -3151,7 +3170,7 @@ fn test_split_1_allocation_returns_invalid_amount_and_releases_lock() {
 fn test_split_3_allocations_returns_invalid_amount_and_releases_lock() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let mock_id = env.register_contract(None, mock_split_3::Contract);
@@ -3183,7 +3202,7 @@ fn test_split_3_allocations_returns_invalid_amount_and_releases_lock() {
 fn test_split_4_allocations_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let mock_id = env.register_contract(None, mock_split_4::Contract);
@@ -3219,7 +3238,7 @@ fn test_split_4_allocations_succeeds() {
 fn test_split_negative_allocation_returns_invalid_amount_and_releases_lock() {
     let env = Env::default();
     env.mock_all_auths();
-    let (orchestrator_id, client) = register_orchestrator(&env);
+    let (_, client) = register_orchestrator(&env);
     let owner = Address::generate(&env);
     let fw = env.register_contract(None, MockContract);
     let mock_id = env.register_contract(None, mock_split_negative::Contract);

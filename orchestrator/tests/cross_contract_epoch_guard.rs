@@ -61,8 +61,9 @@ impl MockDownstream {
         _epoch: u64,
         _caller: Address,
         _goal_id: u32,
-        _amount: i128,
-    ) {
+        amount: i128,
+    ) -> i128 {
+        amount
     }
     pub fn pay_bill(
         _env: Env,
@@ -78,7 +79,22 @@ impl MockDownstream {
         _epoch: u64,
         _caller: Address,
         _policy_id: u32,
-    ) {
+    ) -> bool {
+        true
+    }
+    // `bump_actor_epoch` advances every downstream in lockstep and reads the
+    // new epoch back, so the mock keeps a real epoch in instance storage.
+    pub fn bump_cross_contract_epoch(env: Env, _orchestrator: Address) -> u64 {
+        let key = symbol_short!("EPOCH");
+        let epoch: u64 = env.storage().instance().get(&key).unwrap_or(0) + 1;
+        env.storage().instance().set(&key, &epoch);
+        epoch
+    }
+    pub fn get_cross_contract_epoch(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("EPOCH"))
+            .unwrap_or(0)
     }
 }
 
