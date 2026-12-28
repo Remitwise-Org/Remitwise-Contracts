@@ -688,3 +688,336 @@ async fn run_soroban_invoke(contract_id: &str, function: &str, args: &[&str]) ->
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn verify_cli_command_tree() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parse_split_get_config() {
+        let cli = Cli::try_parse_from(["remitwise-cli", "split", "get-config"])
+            .expect("split get-config should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Split {
+                subcommand: SplitCommands::GetConfig
+            }
+        ));
+    }
+
+    #[test]
+    fn parse_goals_commands() {
+        let list = Cli::try_parse_from(["remitwise-cli", "goals", "list"])
+            .expect("goals list should parse");
+        assert!(matches!(
+            list.command,
+            Commands::Goals {
+                subcommand: GoalsCommands::List
+            }
+        ));
+
+        let create = Cli::try_parse_from([
+            "remitwise-cli",
+            "goals",
+            "create",
+            "Vacation",
+            "500000",
+            "1735689600",
+        ])
+        .expect("goals create should parse");
+        match create.command {
+            Commands::Goals {
+                subcommand:
+                    GoalsCommands::Create {
+                        name,
+                        target_amount,
+                        target_date,
+                    },
+            } => {
+                assert_eq!(name, "Vacation");
+                assert_eq!(target_amount, 500_000);
+                assert_eq!(target_date, 1_735_689_600);
+            }
+            _ => panic!("expected Goals::Create"),
+        }
+    }
+
+    #[test]
+    fn parse_bills_commands() {
+        let list = Cli::try_parse_from(["remitwise-cli", "bills", "list"])
+            .expect("bills list should parse");
+        assert!(matches!(
+            list.command,
+            Commands::Bills {
+                subcommand: BillsCommands::List
+            }
+        ));
+
+        let pay = Cli::try_parse_from(["remitwise-cli", "bills", "pay", "42"])
+            .expect("bills pay should parse");
+        match pay.command {
+            Commands::Bills {
+                subcommand: BillsCommands::Pay { bill_id },
+            } => assert_eq!(bill_id, 42),
+            _ => panic!("expected Bills::Pay"),
+        }
+    }
+
+    #[test]
+    fn parse_insurance_list() {
+        let cli = Cli::try_parse_from(["remitwise-cli", "insurance", "list"])
+            .expect("insurance list should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Insurance {
+                subcommand: InsuranceCommands::List
+            }
+        ));
+    }
+
+    #[test]
+    fn parse_family_wallet_commands() {
+        let add_member = Cli::try_parse_from([
+            "remitwise-cli",
+            "family-wallet",
+            "add-member",
+            "GADMIN",
+            "GMEMBER",
+            "3",
+            "1000000",
+        ])
+        .expect("family-wallet add-member should parse");
+        match add_member.command {
+            Commands::FamilyWallet {
+                subcommand:
+                    FamilyWalletCommands::AddMember {
+                        admin,
+                        member,
+                        role,
+                        spending_limit,
+                    },
+            } => {
+                assert_eq!(admin, "GADMIN");
+                assert_eq!(member, "GMEMBER");
+                assert_eq!(role, 3);
+                assert_eq!(spending_limit, 1_000_000);
+            }
+            _ => panic!("expected FamilyWallet::AddMember"),
+        }
+
+        let list_pending =
+            Cli::try_parse_from(["remitwise-cli", "family-wallet", "list-pending"])
+                .expect("family-wallet list-pending defaults should parse");
+        match list_pending.command {
+            Commands::FamilyWallet {
+                subcommand: FamilyWalletCommands::ListPending { cursor, limit },
+            } => {
+                assert_eq!(cursor, 0);
+                assert_eq!(limit, 20);
+            }
+            _ => panic!("expected FamilyWallet::ListPending"),
+        }
+
+        let multisig = Cli::try_parse_from([
+            "remitwise-cli",
+            "family-wallet",
+            "configure-multisig",
+            "GOWNER",
+            "1",
+            "2",
+            "GA,GB,GC",
+            "500000",
+        ])
+        .expect("family-wallet configure-multisig should parse");
+        match multisig.command {
+            Commands::FamilyWallet {
+                subcommand:
+                    FamilyWalletCommands::ConfigureMultisig {
+                        caller,
+                        tx_type,
+                        threshold,
+                        signers,
+                        spending_limit,
+                    },
+            } => {
+                assert_eq!(caller, "GOWNER");
+                assert_eq!(tx_type, 1);
+                assert_eq!(threshold, 2);
+                assert_eq!(signers, "GA,GB,GC");
+                assert_eq!(spending_limit, 500_000);
+            }
+            _ => panic!("expected FamilyWallet::ConfigureMultisig"),
+        }
+    }
+
+    #[test]
+    fn parse_orchestrator_commands() {
+        let execute = Cli::try_parse_from([
+            "remitwise-cli",
+            "orchestrator",
+            "execute-flow",
+            "GEXEC",
+            "250000",
+            "7",
+            "1735689600",
+            "99",
+        ])
+        .expect("orchestrator execute-flow should parse");
+        match execute.command {
+            Commands::Orchestrator {
+                subcommand:
+                    OrchestratorCommands::ExecuteFlow {
+                        executor,
+                        amount,
+                        nonce,
+                        deadline,
+                        request_hash,
+                    },
+            } => {
+                assert_eq!(executor, "GEXEC");
+                assert_eq!(amount, 250_000);
+                assert_eq!(nonce, 7);
+                assert_eq!(deadline, 1_735_689_600);
+                assert_eq!(request_hash, 99);
+            }
+            _ => panic!("expected Orchestrator::ExecuteFlow"),
+        }
+
+        let audit_log = Cli::try_parse_from(["remitwise-cli", "orchestrator", "get-audit-log"])
+            .expect("orchestrator get-audit-log defaults should parse");
+        match audit_log.command {
+            Commands::Orchestrator {
+                subcommand: OrchestratorCommands::GetAuditLog { from_index, limit },
+            } => {
+                assert_eq!(from_index, 0);
+                assert_eq!(limit, 20);
+            }
+            _ => panic!("expected Orchestrator::GetAuditLog"),
+        }
+    }
+
+    #[test]
+    fn parse_killswitch_commands() {
+        let pause = Cli::try_parse_from(["remitwise-cli", "killswitch", "pause"])
+            .expect("killswitch pause should parse");
+        assert!(matches!(
+            pause.command,
+            Commands::Killswitch {
+                subcommand: KillswitchCommands::Pause
+            }
+        ));
+
+        let schedule = Cli::try_parse_from([
+            "remitwise-cli",
+            "killswitch",
+            "schedule-unpause",
+            "1735689600",
+        ])
+        .expect("killswitch schedule-unpause should parse");
+        match schedule.command {
+            Commands::Killswitch {
+                subcommand: KillswitchCommands::ScheduleUnpause { time },
+            } => assert_eq!(time, 1_735_689_600),
+            _ => panic!("expected Killswitch::ScheduleUnpause"),
+        }
+
+        let pause_fn = Cli::try_parse_from([
+            "remitwise-cli",
+            "killswitch",
+            "pause-function",
+            "bills",
+            "pay_bill",
+        ])
+        .expect("killswitch pause-function should parse");
+        match pause_fn.command {
+            Commands::Killswitch {
+                subcommand: KillswitchCommands::PauseFunction { module_id, func },
+            } => {
+                assert_eq!(module_id, "bills");
+                assert_eq!(func, "pay_bill");
+            }
+            _ => panic!("expected Killswitch::PauseFunction"),
+        }
+    }
+
+    #[test]
+    fn reject_malformed_cli_inputs() {
+        // Missing required subcommand
+        assert!(Cli::try_parse_from(["remitwise-cli"]).is_err());
+        // Unknown subcommand group
+        assert!(Cli::try_parse_from(["remitwise-cli", "unknown"]).is_err());
+        // Missing required positional arguments
+        assert!(Cli::try_parse_from(["remitwise-cli", "goals", "create", "Vacation"]).is_err());
+        assert!(Cli::try_parse_from(["remitwise-cli", "bills", "pay"]).is_err());
+        assert!(
+            Cli::try_parse_from(["remitwise-cli", "killswitch", "pause-function", "bills"])
+                .is_err()
+        );
+        // Non-numeric / negative values for unsigned numeric fields
+        assert!(Cli::try_parse_from(["remitwise-cli", "bills", "pay", "abc"]).is_err());
+        assert!(Cli::try_parse_from(["remitwise-cli", "bills", "pay", "-1"]).is_err());
+        assert!(Cli::try_parse_from([
+            "remitwise-cli",
+            "goals",
+            "create",
+            "Fund",
+            "not-a-number",
+            "1735689600",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "remitwise-cli",
+            "orchestrator",
+            "execute-flow",
+            "GEXEC",
+            "bad-amount",
+            "1",
+            "1735689600",
+            "0",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "remitwise-cli",
+            "killswitch",
+            "schedule-unpause",
+            "tomorrow",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn env_helpers_error_when_missing() {
+        const MISSING_CONTRACT_VAR: &str = "REMITWISE_CLI_TEST_MISSING_CONTRACT_ID";
+        const MISSING_ENV_VAR: &str = "REMITWISE_CLI_TEST_MISSING_ENV_VAR";
+
+        let contract_err = get_contract_id(MISSING_CONTRACT_VAR)
+            .expect_err("get_contract_id should fail when env var is missing");
+        assert!(contract_err
+            .to_string()
+            .contains(&format!("Environment variable {MISSING_CONTRACT_VAR} not set")));
+
+        let env_err = get_env(MISSING_ENV_VAR)
+            .expect_err("get_env should fail when env var is missing");
+        assert!(env_err
+            .to_string()
+            .contains(&format!("Environment variable {MISSING_ENV_VAR} not set")));
+    }
+
+    #[test]
+    fn env_helpers_return_existing_value() {
+        // Use a standard variable expected to be present (PATH is set on all OSes).
+        let path = env::var("PATH").expect("PATH should be set in test environment");
+        assert_eq!(get_contract_id("PATH").expect("PATH lookup should succeed"), path);
+        assert_eq!(get_env("PATH").expect("PATH lookup should succeed"), path);
+    }
+}
